@@ -4,65 +4,84 @@ stages:
 variables:
   DOCKER_HOST: tcp://docker:2375
   DOCKER_TLS_CERTDIR: ""
-  DOCKER_DRIVER: overlay2 # Good practice for DinD
-  FF_NETWORK_PER_BUILD: "true"
+  # FF_NETWORK_PER_BUILD: "true" # Already active on your runner
 
-  TARGET_REGISTRY_ADDRESS: "10.203.0.3:5050" # Renamed for clarity
-  IMAGE_PATH_IN_REGISTRY: "mim/test-project"
-  IMAGE_TAG: "16-alpine-prod"
-  FULL_IMAGE_NAME: "${TARGET_REGISTRY_ADDRESS}/${IMAGE_PATH_IN_REGISTRY}:${IMAGE_TAG}"
+  # We will try to login to the public Docker Hub as a basic connectivity test for the DinD service
+  # instead of your private registry, to isolate DinD functionality from registry cert issues for now.
+  # You would re-add your TARGET_REGISTRY variables once DinD itself is stable.
 
-image: docker:20.10.16 # Job image with Docker CLI
+image: docker:20.10.16 # Or even docker:latest for the job CLI
 
 services:
-  - name: docker:20.10.16-dind
+  # Minimal DinD service declaration
+  - name: docker:20.10.16-dind # Or docker:latest-dind
     alias: docker
-    # Command for the DinD daemon.
-    # Ensure --insecure-registry is correctly passed and references the registry address.
-    command: [
-      "--host=tcp://0.0.0.0:2375",
-      "--tls=false",
-      # This tells the DinD daemon to allow insecure communication with your specific registry IP.
-      "--insecure-registry=${TARGET_REGISTRY_ADDRESS}"
-    ]
 
-build:
+test-dind-connection:
   stage: build
   script:
-    #- echo "DOCKER_HOST is: $DOCKER_HOST"
-    - echo "DinD service will be configured with --insecure-registry=${TARGET_REGISTRY_ADDRESS}"
+    - echo "Attempting to establish connection with DinD service (alias 'docker')..."
     - |
-      echo "Waiting for DinD service at 'docker:2375'..."
-      if ! command -v nc > /dev/null; then apk add --no-cache netcat-openbsd; fi
-      
-      retries=30; success=false
+      # Wait for DinD
+      apk add --no-cache netcat-openbsd # Ensure nc is available
+      retries=30
+      connected_tcp=false
+      dind_responsive=false
+
       for i in $(seq 1 $retries); do
+        echo "Attempt $i/$retries:"
+        # Check DNS and TCP port
         if nc -w 2 -z docker 2375; then
-          echo "TCP port 2375 on 'docker' is open. Checking 'docker info'..."
+          echo "  TCP connection to 'docker:2375' successful."
+          connected_tcp=true
+          # If TCP works, try docker info
           if docker info > /dev/null 2>&1; then
-            echo "DinD service is responsive!"
-            success=true; break
+            echo "  'docker info' successful. DinD service is responsive!"
+            dind_responsive=true
+            break
           else
-            echo "'docker info' failed. DinD daemon might not be fully initialized. Attempt $i/$retries."
+            echo "  'docker info' failed. DinD daemon might be initializing."
           fi
         else
-          echo "Cannot connect to 'docker:2375' via TCP (nc check). Attempt $i/$retries."
+          echo "  Failed to connect to 'docker:2375' via TCP (nc check)."
+          # Try nslookup to see if DNS is the problem
+          if command -v nslookup >/dev/null 2>&1; then
+             nslookup docker || echo "  nslookup for 'docker' also failed."
+          fi
         fi
         sleep 2
       done
 
-      if [ "$success" = "false" ]; then
-        echo "Failed to connect to DinD service at 'docker:2375'."; docker info; exit 1
+      if [ "$dind_responsive" = "true" ]; then
+        echo "Successfully connected to DinD service."
+        docker info
+        # As a further test, try pulling a small image from Docker Hub via the DinD service
+        echo "Attempting to pull 'alpine:latest' via DinD service..."
+        if docker pull alpine:latest; then
+          echo "Successfully pulled 'alpine:latest' using DinD."
+        else
+          echo "Failed to pull 'alpine:latest' using DinD."
+          exit 1
+        fi
+      else
+        echo "Failed to establish a responsive connection to the DinD service at 'docker:2375'."
+        if [ "$connected_tcp" = "true" ]; then
+          echo "TCP port was open, but 'docker info' command failed against DinD."
+        else
+          echo "Could not even establish a TCP connection to 'docker:2375'. DNS or service networking issue is likely."
+        fi
+        # Try a final docker info to capture its error
+        docker info
+        exit 1
       fi
-    # Verify that the DinD daemon has picked up the insecure-registry setting
-    - echo "Verifying DinD daemon configuration for insecure registries..."
-    - docker info | grep -i "Insecure Registries:" -A 2 # Show insecure registries config
-    #- echo "Logging in to Container Registry: $TARGET_REGISTRY_ADDRESS"
-    # The docker login command itself does not need special flags if the daemon trusts the registry.
-    - docker login -u "$CI_REGISTRY_USER" -p "$CI_REGISTRY_PASSWORD" "$TARGET_REGISTRY_ADDRESS"
-    #- echo "Building Docker image: $FULL_IMAGE_NAME"
-    - docker build -t "$FULL_IMAGE_NAME" .
-    - echo "Pushing Docker image to Container Registry..."
-    - docker push "$FULL_IMAGE_NAME"
-    - echo "Image '$FULL_IMAGE_NAME' pushed successfully."
+    - echo "DinD connection test successful."
 
+# You would add your 'build-and-push' job back here once 'test-dind-connection' passes reliably.
+# build-and-push:
+#   stage: build
+#   needs: [test-dind-connection] # Make it depend on the test
+#   script:
+#     - docker info # Should already be working if test passed
+#     - echo "Logging in to Container Registry: ${TARGET_REGISTRY_ADDRESS}"
+#     - docker login -u "$CI_REGISTRY_USER" -p "$CI_REGISTRY_PASSWORD" "${TARGET_REGISTRY_ADDRESS}"
+#     # ... rest of your build and push steps ...
