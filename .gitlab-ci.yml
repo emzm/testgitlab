@@ -1,15 +1,14 @@
 stages:
-  - build # You might want a 'test-connection' stage first and then 'build'
+  - build
 
 variables:
   DOCKER_HOST: tcp://docker:2375
-  DOCKER_TLS_CERTDIR: "" # Disable TLS for DinD communications
-  # DOCKER_DRIVER: overlay2 # Good practice, can be uncommented if needed
+  DOCKER_TLS_CERTDIR: "" # Disable TLS for DinD communications with the job's Docker CLI
 
   # Variables for your specific registry and image
   TARGET_REGISTRY_ADDRESS: "10.203.0.3:5050" # Your working IP-based registry
-  IMAGE_PATH_IN_REGISTRY: "mim/test-project"
-  IMAGE_TAG: "16-alpine-prod1"
+  IMAGE_PATH_IN_REGISTRY: "mim/test-project" # Your group/project path in the registry
+  IMAGE_TAG: "16-alpine-prod"
   FULL_IMAGE_NAME: "${TARGET_REGISTRY_ADDRESS}/${IMAGE_PATH_IN_REGISTRY}:${IMAGE_TAG}"
 
 # Use a common stable version for the Docker CLI in the job
@@ -20,23 +19,23 @@ services:
   - name: docker:20.10.16-dind
     alias: docker # This is the hostname the job will use for DOCKER_HOST
     # Command to start the DinD daemon:
-    # --host=tcp://0.0.0.0:2375 : Listen on all network interfaces for TCP connections
-    # --tls=false : Disable TLS for the DinD daemon itself
-    # --insecure-registry=${TARGET_REGISTRY_ADDRESS} : Crucially, tell the DinD daemon to trust your specific registry
+    # --host=tcp://0.0.0.0:2375 : DinD listens on TCP for the job container
+    # --tls=false : DinD daemon itself doesn't use TLS
+    # --insecure-registry=${TARGET_REGISTRY_ADDRESS} : CRITICAL - tells DinD to trust your specific registry
     command: [
       "--host=tcp://0.0.0.0:2375",
       "--tls=false",
       "--insecure-registry=${TARGET_REGISTRY_ADDRESS}"
     ]
 
-build-and-push:
+build-and-push: # Renamed your job for clarity
   stage: build
   script:
     #- echo "DOCKER_HOST is: $DOCKER_HOST"
-    - echo "DinD service should be configured with --insecure-registry=${TARGET_REGISTRY_ADDRESS}"
+    - echo "DinD service is configured with --insecure-registry=${TARGET_REGISTRY_ADDRESS}"
     - |
       echo "Waiting for DinD service at 'docker:2375'..."
-      # Ensure netcat is available for TCP check
+      # Ensure netcat is available for TCP check; Alpine-based docker images might need it.
       if ! command -v nc > /dev/null; then 
         echo "netcat (nc) not found, installing..."
         apk update && apk add --no-cache netcat-openbsd
@@ -66,11 +65,12 @@ build-and-push:
         docker info
         exit 1
       fi
-    # Verify DinD configuration (optional but good for debugging)
-    - echo "Verifying DinD daemon configuration..."
-    - docker info | grep -i "Insecure Registries:" -A 3 || echo "Could not grep Insecure Registries info."
-
+    # This command will show if the DinD daemon has correctly picked up the insecure-registry setting.
+    - echo "Verifying DinD daemon configuration for insecure registries..."
+    - docker info | grep -A 3 -i "Insecure Registries:" || echo "Could not find Insecure Registries section in DinD's docker info."
+    
     #- echo "Logging in to Container Registry: $TARGET_REGISTRY_ADDRESS"
+    # The docker login command itself does not need special flags if the *daemon* trusts the registry.
     - docker login -u "$CI_REGISTRY_USER" -p "$CI_REGISTRY_PASSWORD" "$TARGET_REGISTRY_ADDRESS"
     
     #- echo "Building Docker image: $FULL_IMAGE_NAME"
@@ -80,3 +80,4 @@ build-and-push:
     - docker push "$FULL_IMAGE_NAME"
     
     - echo "Image '$FULL_IMAGE_NAME' pushed successfully."
+
