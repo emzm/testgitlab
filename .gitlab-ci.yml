@@ -5,23 +5,24 @@ variables:
   DOCKER_HOST: tcp://docker:2375
   DOCKER_TLS_CERTDIR: ""
   DOCKER_DRIVER: overlay2
-  FF_NETWORK_PER_BUILD: "true" # Ensures isolated network per build
+  FF_NETWORK_PER_BUILD: "true"
 
-  TARGET_REGISTRY: "10.203.0.3:5050" # Your working IP-based registry
+  TARGET_REGISTRY: "10.203.0.3:5050"
   IMAGE_PATH_IN_REGISTRY: "mim/test-project"
-  IMAGE_TAG: "16-alpine-prod"
+  IMAGE_TAG: "16-alpine-prod1"
   FULL_IMAGE_NAME: "${TARGET_REGISTRY}/${IMAGE_PATH_IN_REGISTRY}:${IMAGE_TAG}"
 
-image: docker:24.0.5 # For the job's Docker CLI
+image: docker:24.0.5
 
 services:
   - name: docker:24.0.5-dind
-    alias: docker # Hostname for the DinD service
+    alias: docker # This is the hostname used by DOCKER_HOST
+    # Ensure DinD listens on all interfaces for TCP, disable TLS, and trust your registry
     command: [
-      "--storage-driver=overlay2",
-      "--host=tcp://0.0.0.0:2375", # DinD listens on TCP for the job container
-      "--tls=false",               # DinD daemon itself doesn't use TLS
-      "--insecure-registry=${TARGET_REGISTRY}" # DinD trusts your specific registry
+        "--storage-driver=overlay2",
+        "--host=tcp://0.0.0.0:2375", # Make sure it listens on the network interface
+        "--tls=false",
+        "--insecure-registry=${TARGET_REGISTRY}"
     ]
 
 build-and-push:
@@ -29,15 +30,46 @@ build-and-push:
   script:
     - |
       echo "Waiting for Docker daemon in service container (docker:dind) to start..."
-      retries=30; success=false
+      retries=45 # Increased retries for more wait time
+      success=false
       while [ $retries -gt 0 ]; do
-        if docker info >/dev/null 2>&1; then
-          echo "Docker daemon is ready."; success=true; break
+        # Try connecting to the DinD service using nc (netcat) if available, or fallback to docker info
+        # Check if nc is available, if not, just proceed to docker info
+        if command -v nc >/dev/null 2>&1; then
+          # Try to connect to docker:2375. Timeout after 1 second.
+          if nc -w 1 -z docker 2375; then
+            echo "TCP connection to docker:2375 successful. Checking docker info..."
+            if docker info >/dev/null 2>&1; then
+              echo "Docker daemon is ready."
+              success=true
+              break
+            else
+              echo "Connected to port, but docker info failed. Retrying..."
+            fi
+          else
+            echo "Cannot connect to docker:2375 (nc check). Retrying..."
+          fi
+        else
+          # Fallback if nc is not available
+          if docker info >/dev/null 2>&1; then
+             echo "Docker daemon is ready (docker info check)."
+             success=true
+             break
+          else
+            echo "Cannot connect to docker:2375 (docker info check). Retrying..."
+          fi
         fi
-        echo "Waiting for docker daemon... ($retries attempts left)"; sleep 2; retries=$((retries - 1))
+        echo "Waiting for docker daemon... ($retries attempts left)"
+        sleep 2
+        retries=$((retries - 1))
       done
+
       if [ "$success" = "false" ]; then
-        echo "Docker daemon (docker:dind service) failed to start within the timeout period."; docker info; exit 1
+        echo "Docker daemon (docker:dind service) failed to start or become reachable at 'docker:2375' within the timeout period."
+        echo "This could be due to DNS resolution issues for the 'docker' service alias, or the DinD service itself failing to initialize."
+        echo "Final 'docker info' attempt (will likely show connection or DNS error):"
+        docker info
+        exit 1
       fi
     - docker info
     #- echo "Logging in to Container Registry: $TARGET_REGISTRY"
