@@ -3,7 +3,7 @@ stages:
 
 variables:
   DOCKER_REGISTRY: "gitlab-prod.senaei.app:5050"
-  IMAGE_NAME: "node:alpine"
+  IMAGE_NAME: "node-alpine"
   IMAGE_TAG: "16-alpine-prod"
   GROUP_NAME: "mim"
   PROJECT_NAME: "test-project"
@@ -13,16 +13,16 @@ build-and-push:
   stage: build
   image: docker:24.0.5
   services:
-    - name: docker:24.0.5-dind
-      command: ["--tls=false"]
+    - docker:24.0.5-dind
   variables:
+    # Tell docker CLI how to talk to Docker daemon
     DOCKER_HOST: tcp://docker:2375
+    # Use TLS https://docs.gitlab.com/ee/ci/docker/using_docker_build.html#tls-enabled
     DOCKER_TLS_CERTDIR: ""
-    FF_NETWORK_PER_BUILD: "true"  # Use a separate network for each build
+    # Improve performance with overlayfs
+    DOCKER_DRIVER: overlay2
   script:
-    - docker info
-    - echo "$CI_REGISTRY_PASSWORD" | docker login $DOCKER_REGISTRY -u "$CI_REGISTRY_USER" --password-stdin
-    - docker build -t $IMAGE_NAME:$IMAGE_TAG .
-    - docker tag $IMAGE_NAME:$IMAGE_TAG $REGISTRY_URL:$IMAGE_TAG
+    - docker info || true
+    - docker login -u "$CI_REGISTRY_USER" -p "$CI_REGISTRY_PASSWORD" $DOCKER_REGISTRY
+    - docker build -t $REGISTRY_URL:$IMAGE_TAG .
     - docker push $REGISTRY_URL:$IMAGE_TAG
-    - echo "Image successfully pushed to $REGISTRY_URL:$IMAGE_TAG"
