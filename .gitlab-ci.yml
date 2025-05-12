@@ -2,31 +2,33 @@ stages:
   - build
 
 variables:
-  DOCKER_REGISTRY: "10.203.0.3:5050"  # Using local IP instead of hostname
-  IMAGE_NAME: "node-alpine"
-  IMAGE_TAG: "16-alpine-prod"
-  GROUP_NAME: "mim"
-  PROJECT_NAME: "test-project"
-  REGISTRY_URL: "$DOCKER_REGISTRY/$GROUP_NAME/$PROJECT_NAME"
+  # When you use the docker:dind service, you must instruct Docker to talk with
+  # the daemon started inside the service by setting the DOCKER_HOST variable:
+  DOCKER_HOST: tcp://docker:2375
+  # When using dind service, we need to disable TLS (for now)
+  DOCKER_TLS_CERTDIR: ""
+  # Use local IP that works
+  REGISTRY: "10.203.0.3:5050"
+  IMAGE_TAG: "16-alpine-prod1"
+
+# Use the official docker image.
+image: docker:24.0.5
+
+# Docker-in-Docker service is required for building images
+services:
+  - docker:24.0.5-dind
 
 build-and-push:
   stage: build
-  image: docker:24.0.5
-  services:
-    - name: docker:24.0.5-dind
-      command: ["--insecure-registry=10.203.0.3:5050", "--tls=false", "--host=tcp://0.0.0.0:2375", "--host=unix:///tmp/docker.sock"]
-  variables:
-    # Use TCP connection instead of socket
-    DOCKER_HOST: tcp://docker:2375
-    # Disable TLS
-    DOCKER_TLS_CERTDIR: ""
-    # Improve performance with overlayfs
-    DOCKER_DRIVER: overlay2
   script:
-    - sleep 30  # Give Docker daemon more time to start
-    - docker info || echo "Docker info failed but continuing..."
-    - docker login -u "$CI_REGISTRY_USER" -p "$CI_REGISTRY_PASSWORD" $DOCKER_REGISTRY
-    - docker build -t $IMAGE_NAME:$IMAGE_TAG .
-    - docker tag $IMAGE_NAME:$IMAGE_TAG $REGISTRY_URL:$IMAGE_TAG
-    - docker push $REGISTRY_URL:$IMAGE_TAG
-    - echo "Image successfully pushed to $REGISTRY_URL:$IMAGE_TAG"
+    # Login to GitLab Container Registry
+    - echo "Logging in to Container Registry..."
+    - docker login -u "$CI_REGISTRY_USER" -p "$CI_REGISTRY_PASSWORD" $REGISTRY
+    
+    # Build the Docker image
+    - echo "Building Docker image..."
+    - docker build -t $REGISTRY/mim/test-project:$IMAGE_TAG .
+    
+    # Push the image to the Container Registry
+    - echo "Pushing Docker image to Container Registry..."
+    - docker push $REGISTRY/mim/test-project:$IMAGE_TAG
