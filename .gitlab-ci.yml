@@ -2,33 +2,70 @@ stages:
   - build
 
 variables:
-  # When you use the docker:dind service, you must instruct Docker to talk with
-  # the daemon started inside the service by setting the DOCKER_HOST variable:
+  # DOCKER_HOST tells the Docker CLI how to connect to the Docker daemon
+  # provided by the docker:dind service. 'docker' is the default alias
+  # for services in the same job.
   DOCKER_HOST: tcp://docker:2375
-  # When using dind service, we need to disable TLS (for now)
+  # Disable TLS for simplicity in CI with DinD.
   DOCKER_TLS_CERTDIR: ""
-  # Use local IP that works
-  REGISTRY: "10.203.0.3:5050"
-  IMAGE_TAG: "16-alpine-prod1"
+  # Recommended driver for DinD.
+  DOCKER_DRIVER: overlay2
+  # Ensures a separate network per build, aiding service discovery.
+  # Your runner logs indicate this is already enabled (FF_NETWORK_PER_BUILD:true).
+  FF_NETWORK_PER_BUILD: "true"
 
-# Use the official docker image.
+  # Variables for your specific registry and image
+  TARGET_REGISTRY: "10.203.0.3:5050" # Using the IP that worked with Kaniko
+  IMAGE_PATH_IN_REGISTRY: "mim/test-project"
+  IMAGE_TAG: "16-alpine-prod1"
+  # Construct the full image name
+  FULL_IMAGE_NAME: "${TARGET_REGISTRY}/${IMAGE_PATH_IN_REGISTRY}:${IMAGE_TAG}"
+
+# Use a specific version of the official Docker image for the job.
 image: docker:24.0.5
 
-# Docker-in-Docker service is required for building images
 services:
-  - docker:24.0.5-dind
+  # This service provides the Docker daemon.
+  - name: docker:24.0.5-dind
+    alias: docker # This alias is used by DOCKER_HOST.
+    # Pass commands directly to the Docker daemon (dockerd) inside the DinD container.
+    # --tls=false disables TLS for the daemon.
+    # --insecure-registry allows communication with your specified registry over HTTP or with self-signed certs.
+    command: ["--tls=false", "--insecure-registry=${TARGET_REGISTRY}"]
 
 build-and-push:
   stage: build
   script:
-    # Login to GitLab Container Registry
-    - echo "Logging in to Container Registry..."
-    - docker login -u "$CI_REGISTRY_USER" -p "$CI_REGISTRY_PASSWORD" $REGISTRY
-    
-    # Build the Docker image
-    - echo "Building Docker image..."
-    - docker build -t $REGISTRY/mim/test-project:$IMAGE_TAG .
-    
-    # Push the image to the Container Registry
+    - echo "Waiting for Docker daemon in service container (docker:dind) to start..."
+    - |
+      retries=30 # Number of retries (e.g., 30 retries * 2 seconds/retry = 60 seconds timeout)
+      while [ $retries -gt 0 ]; do
+        # Attempt to get Docker info. Redirect stdout and stderr to /dev/null to suppress output.
+        if docker info >/dev/null 2>&1; then
+          echo "Docker daemon is ready."
+          break # Exit loop if docker info succeeds
+        fi
+        echo "Waiting for docker daemon... ($retries attempts left)"
+        sleep 2 # Wait for 2 seconds before retrying
+        retries=$((retries - 1))
+      done
+
+      # After the loop, check one last time if the Docker daemon is responsive.
+      if ! docker info >/dev/null 2>&1; then
+        echo "Docker daemon failed to start within the timeout period."
+        echo "Output of 'docker info' (if any):"
+        docker info # Print the error from docker info for debugging
+        exit 1      # Exit with an error code
+      fi
+    - docker info # Confirm connection by printing Docker daemon information.
+    #- echo "Logging in to Container Registry: $TARGET_REGISTRY"
+    # Use CI_REGISTRY_USER and CI_REGISTRY_PASSWORD (GitLab predefined variables) for authentication.
+    - docker login -u "$CI_REGISTRY_USER" -p "$CI_REGISTRY_PASSWORD" "$TARGET_REGISTRY"
+    #- echo "Building Docker image: $FULL_IMAGE_NAME"
+    # Build the Docker image using the Dockerfile in the current directory (.).
+    # Tag the image with its full name including the registry, path, and tag.
+    - docker build -t "$FULL_IMAGE_NAME" .
     - echo "Pushing Docker image to Container Registry..."
-    - docker push $REGISTRY/mim/test-project:$IMAGE_TAG
+    # Push the built and tagged image to your registry.
+    - docker push "$FULL_IMAGE_NAME"
+    - echo "Image '$FULL_IMAGE_NAME' pushed successfully."
