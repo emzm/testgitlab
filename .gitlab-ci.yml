@@ -2,9 +2,9 @@ stages:
   - build
 
 variables:
-  DOCKER_REGISTRY: "10.203.0.3:5050"  # Using local IP instead of hostname
+  DOCKER_REGISTRY: "gitlab-prod.senaei.app:5050"  # Using DNS hostname
   IMAGE_NAME: "node-alpine"
-  IMAGE_TAG: "16-alpine-prod"
+  IMAGE_TAG: "16-alpine-prod1"
   GROUP_NAME: "mim"
   PROJECT_NAME: "test-project"
   REGISTRY_URL: "$DOCKER_REGISTRY/$GROUP_NAME/$PROJECT_NAME"
@@ -25,5 +25,6 @@ build-and-push:
       --dockerfile "${CI_PROJECT_DIR}/Dockerfile"
       --destination "$REGISTRY_URL:$IMAGE_TAG"
       --insecure
+      --insecure-registry="gitlab-prod.senaei.app:5050"
       --skip-tls-verify
       --verbosity debug
