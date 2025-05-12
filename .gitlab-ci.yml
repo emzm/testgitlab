@@ -2,7 +2,7 @@ stages:
   - build
 
 variables:
-  DOCKER_REGISTRY: "gitlab-prod.senaei.app:5050"  # Using DNS hostname
+  DOCKER_REGISTRY: "gitlab-prod.senaei.app:5050"  # Using DNS hostname instead of IP
   IMAGE_NAME: "node-alpine"
   IMAGE_TAG: "16-alpine-prod1"
   GROUP_NAME: "mim"
@@ -27,4 +27,5 @@ build-and-push:
       --insecure
       --insecure-registry="gitlab-prod.senaei.app:5050"
       --skip-tls-verify
+      --force-http-protocol=1.1
       --verbosity debug
