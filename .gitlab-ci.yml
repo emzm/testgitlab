@@ -1,32 +1,36 @@
 stages:
   - build
+  - test
+  - deploy
+
+# Use Docker-in-Docker for CI/CD
+services:
+  - docker:24.0.5-dind
+
+# The Docker image to run
+image: docker:24.0.5
 
 variables:
-  DOCKER_REGISTRY: "gitlab-prod.senaei.app:5050"
-  IMAGE_NAME: "node:alpine"
-  IMAGE_TAG: "16-alpine-prod"  # Updated tag name for production content
-  DOCKER_TLS_CERTDIR: ""  # Disable TLS for simplicity
-  DOCKER_USERNAME: $CI_REGISTRY_USER  # GitLab registry username (set this in GitLab CI/CD variables)
-  DOCKER_PASSWORD: $CI_REGISTRY_PASSWORD  # GitLab registry password (set this in GitLab CI/CD variables)
-  
-  # Custom variables for group and project (you can edit these at runtime)
-  GROUP_NAME: "mim"  # Edit this as needed at runtime
-  PROJECT_NAME: "test-project"  # Edit this as needed at runtime
+  # Tell Docker where the Docker daemon is running
+  DOCKER_HOST: tcp://docker:2375
+  DOCKER_DRIVER: overlay2
 
-  REGISTRY_URL: "$DOCKER_REGISTRY/$GROUP_NAME/$PROJECT_NAME"  # Project-specific registry URL
+before_script:
+  - apk update && apk add --no-cache curl git
+  - docker info  # Verify Docker daemon connection
 
-build-and-push:
+build:
   stage: build
-  image: docker:24.0.5
-  services:
-    - name: docker:24.0.5-dind
-  variables:
-    DOCKER_HOST: tcp://docker:2375
   script:
-    - sleep 5  # Give Docker daemon time to start
-    - docker info
-    - echo "$DOCKER_PASSWORD" | docker login $DOCKER_REGISTRY -u "$DOCKER_USERNAME" --password-stdin
-    - docker build -t $IMAGE_NAME:$IMAGE_TAG .
-    - docker tag $IMAGE_NAME:$IMAGE_TAG $REGISTRY_URL:$IMAGE_TAG
-    - docker push $REGISTRY_URL:$IMAGE_TAG
-    - echo "Image successfully pushed to $REGISTRY_URL:$IMAGE_TAG"
+    - docker build -t my-image .
+    - docker run my-image /bin/bash -c "echo 'Building Docker Image'"
+
+test:
+  stage: test
+  script:
+    - docker run my-image /bin/bash -c "echo 'Running Tests'"
+
+deploy:
+  stage: deploy
+  script:
+    - docker push my-image
