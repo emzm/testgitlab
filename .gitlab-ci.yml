@@ -12,13 +12,13 @@ variables:
 build-and-push:
   stage: build
   image: docker:24.0.5
+  services:
+    - name: docker:24.0.5-dind
+      command: ["--tls=false"]
   variables:
-    DOCKER_DRIVER: overlay2
-    # Use this format for mounting volumes in GitLab CI
-    DOCKER_HOST: unix:///var/run/docker.sock
-  # Tell GitLab to run this in a privileged container
-  tags:
-    - privileged
+    DOCKER_HOST: tcp://docker:2375
+    DOCKER_TLS_CERTDIR: ""
+    FF_NETWORK_PER_BUILD: "true"  # Use a separate network for each build
   script:
     - docker info
     - echo "$CI_REGISTRY_PASSWORD" | docker login $DOCKER_REGISTRY -u "$CI_REGISTRY_USER" --password-stdin
