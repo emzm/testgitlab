@@ -5,11 +5,9 @@ variables:
   DOCKER_REGISTRY: "gitlab-prod.senaei.app:5050"
   IMAGE_NAME: "node:alpine"
   IMAGE_TAG: "16-alpine-prod"
-  # TLS configuration
-  DOCKER_TLS_CERTDIR: "/certs"  # Enable TLS with proper certificate directory
-  DOCKER_HOST: tcp://docker:2376
-  DOCKER_TLS_VERIFY: 1
-  DOCKER_CERT_PATH: "/certs/client"
+  # Disable TLS completely for simplicity
+  DOCKER_TLS_CERTDIR: ""
+  DOCKER_HOST: "tcp://docker:2375"
   # Registry authentication
   DOCKER_USERNAME: $CI_REGISTRY_USER
   DOCKER_PASSWORD: $CI_REGISTRY_PASSWORD
@@ -24,9 +22,10 @@ build-and-push:
   image: docker:24.0.5
   services:
     - name: docker:24.0.5-dind
-      command: ["--tls=true"]
+      alias: docker
+      command: ["--tls=false"]
   script:
-    - sleep 10  # Give Docker daemon more time to start
+    - sleep 15  # Give Docker daemon more time to start
     - docker info  # Verify Docker is running
     - echo "$DOCKER_PASSWORD" | docker login $DOCKER_REGISTRY -u "$DOCKER_USERNAME" --password-stdin
     - docker build -t $IMAGE_NAME:$IMAGE_TAG .
