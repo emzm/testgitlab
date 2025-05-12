@@ -7,33 +7,29 @@ variables:
 
   TARGET_REGISTRY_ADDRESS: "10.203.0.3:5050"
   IMAGE_PATH_IN_REGISTRY: "mim/test-project"
-  IMAGE_TAG: "16-alpine-prod1"
+  IMAGE_TAG: "16-alpine-prod"
   FULL_IMAGE_NAME: "${TARGET_REGISTRY_ADDRESS}/${IMAGE_PATH_IN_REGISTRY}:${IMAGE_TAG}"
 
 image: docker:20.10.16 # Job image with Docker CLI
 
 services:
-  # Minimal DinD service declaration - this worked in your test job
   - name: docker:20.10.16-dind
     alias: docker
+    # CRITICAL: Add the command back to configure the DinD daemon itself
+    # to trust your insecure registry.
+    command: [
+      "--host=tcp://0.0.0.0:2375",    # Ensure DinD listens on TCP for the job
+      "--tls=false",                  # Disable TLS for the DinD daemon
+      "--insecure-registry=${TARGET_REGISTRY_ADDRESS}" # Tell DinD to trust your IP:port
+    ]
 
 build-and-push:
   stage: build
-  # The 'before_script' is crucial for configuring the Docker CLI *within this job container*
-  # to trust your insecure registry. This is different from configuring the DinD daemon itself.
-  # For 'docker login', 'pull', 'push', the client's daemon config can also play a role.
-  before_script:
-    - |
-      echo "Configuring Docker client in this job to trust insecure registry: ${TARGET_REGISTRY_ADDRESS}"
-      mkdir -p /etc/docker
-      echo "{\"insecure-registries\": [\"${TARGET_REGISTRY_ADDRESS}\"]}" > /etc/docker/daemon.json
-      echo "Restarting local Docker client process to pick up daemon.json changes (this is for the job's CLI, not DinD service)..."
-      # In a typical Docker container, there isn't a 'docker daemon' to restart.
-      # The DOCKER_HOST variable directs the CLI to the DinD service.
-      # The /etc/docker/daemon.json will be read by the Docker CLI for operations like login/push.
-      echo "Docker client config created. It will be used by subsequent docker commands."
+  # No 'before_script' needed to create /etc/docker/daemon.json in the job container now,
+  # because the DinD service itself will be configured to trust the insecure registry.
   script:
     #- echo "DOCKER_HOST is: $DOCKER_HOST"
+    - echo "DinD service is being started with --insecure-registry=${TARGET_REGISTRY_ADDRESS}"
     - |
       echo "Waiting for DinD service at 'docker:2375'..."
       if ! command -v nc > /dev/null; then 
@@ -60,10 +56,12 @@ build-and-push:
       done
 
       if [ "$success" = "false" ]; then
-        echo "Failed to connect to DinD service. CRITICAL: Ensure host Docker and runner were restarted after full Docker resource cleanup.";
+        echo "Failed to connect to DinD service. CRITICAL: Check runner logs for 'Service ... already created' and ensure host Docker and runner were restarted after full Docker resource cleanup.";
         docker info; exit 1
       fi
-    - docker info # Confirm DinD is responding
+    # Verify that the DinD daemon (service) has the insecure-registry configured
+    - echo "Verifying DinD daemon's 'Insecure Registries' configuration..."
+    - docker info | grep -A 3 -i "Insecure Registries:" || echo "Could not grep 'Insecure Registries' from DinD's docker info."
     
     #- echo "Logging in to Container Registry: $TARGET_REGISTRY_ADDRESS"
     - docker login -u "$CI_REGISTRY_USER" -p "$CI_REGISTRY_PASSWORD" "$TARGET_REGISTRY_ADDRESS"
@@ -75,3 +73,4 @@ build-and-push:
     - docker push "$FULL_IMAGE_NAME"
     
     - echo "Image '$FULL_IMAGE_NAME' pushed successfully."
+
