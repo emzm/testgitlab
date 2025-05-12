@@ -2,9 +2,9 @@ stages:
   - build
 
 variables:
-  DOCKER_REGISTRY: "10.203.0.3:5050"  # Using local IP instead of hostname
+  DOCKER_REGISTRY: "gitlab-prod.senaei.app:5050"  # Using local IP instead of hostname
   IMAGE_NAME: "node-alpine"
-  IMAGE_TAG: "16-alpine-prod1"
+  IMAGE_TAG: "16-alpine-prod2"
   GROUP_NAME: "mim"
   PROJECT_NAME: "test-project"
   REGISTRY_URL: "$DOCKER_REGISTRY/$GROUP_NAME/$PROJECT_NAME"
