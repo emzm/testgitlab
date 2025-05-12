@@ -2,7 +2,7 @@ stages:
   - build
 
 variables:
-  DOCKER_REGISTRY: "10.203.0.3:5050"  # Using local IP that's known to work
+  DOCKER_REGISTRY: "10.203.0.3:5050"  # Using local IP instead of hostname
   IMAGE_NAME: "node-alpine"
   IMAGE_TAG: "16-alpine-prod1"
   GROUP_NAME: "mim"
@@ -14,16 +14,17 @@ build-and-push:
   image: docker:24.0.5
   services:
     - name: docker:24.0.5-dind
-      command: ["--insecure-registry=10.203.0.3:5050"]
+      alias: docker-dind
+      command: ["--insecure-registry=10.203.0.3:5050", "--tls=false"]
   variables:
-    # Tell docker CLI how to talk to Docker daemon
-    DOCKER_HOST: tcp://docker:2375
-    # Disable TLS since we're in a controlled environment
+    # Use a different socket path to avoid conflicts
+    DOCKER_HOST: tcp://docker-dind:2375
+    # Disable TLS
     DOCKER_TLS_CERTDIR: ""
-    # Improve performance with overlayfs
-    DOCKER_DRIVER: overlay2
+    # Use FF_NETWORK_PER_BUILD to isolate build network
+    FF_NETWORK_PER_BUILD: "true"
   script:
-    - sleep 10  # Give Docker daemon time to start
+    - sleep 20  # Give Docker daemon more time to start
     - docker info || true
     - echo "$CI_REGISTRY_PASSWORD" | docker login $DOCKER_REGISTRY -u "$CI_REGISTRY_USER" --password-stdin
     - docker build -t $IMAGE_NAME:$IMAGE_TAG .
