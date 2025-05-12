@@ -12,11 +12,32 @@ variables:
 build-and-push:
   stage: build
   image:
-    name: gcr.io/kaniko-project/executor:debug
+    name: gcr.io/kaniko-project/executor:v1.6.0-debug
     entrypoint: [""]
   script:
+    # Create Docker config for authentication
     - mkdir -p /kaniko/.docker
     - echo "{\"auths\":{\"$DOCKER_REGISTRY\":{\"username\":\"$CI_REGISTRY_USER\",\"password\":\"$CI_REGISTRY_PASSWORD\"}}}" > /kaniko/.docker/config.json
+    
+    # Install network debugging tools
+    - echo "Installing network debugging tools..."
+    - apk add --no-cache curl iputils bind-tools
+    
+    # Network diagnostics
+    - echo "Checking DNS resolution..."
+    - nslookup gitlab-prod.senaei.app || true
+    - echo "Checking connectivity with ping..."
+    - ping -c 4 gitlab-prod.senaei.app || true
+    - echo "Checking registry API with curl..."
+    - curl -v http://gitlab-prod.senaei.app:5050/v2/ || true
+    - curl -v https://gitlab-prod.senaei.app:5050/v2/ --insecure || true
+    
+    # Try direct IP if hostname doesn't resolve
+    - echo "Trying direct IP connection..."
+    - curl -v http://34.166.41.9:5050/v2/ || true
+    
+    # Build and push with Kaniko
+    - echo "Building and pushing with Kaniko..."
     - >-
       /kaniko/executor
       --context "${CI_PROJECT_DIR}"
@@ -24,3 +45,4 @@ build-and-push:
       --destination "$REGISTRY_URL:$IMAGE_TAG"
       --insecure
       --skip-tls-verify
+      --verbosity debug
