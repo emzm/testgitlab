@@ -2,22 +2,30 @@ stages:
   - build
 
 variables:
+  # Standard DinD configuration: job's Docker CLI talks to 'docker' service via TCP
   DOCKER_HOST: tcp://docker:2375
+  # Disable TLS for DinD in CI
   DOCKER_TLS_CERTDIR: ""
+  # Recommended storage driver for DinD
   DOCKER_DRIVER: overlay2
-  FF_NETWORK_PER_BUILD: "true" # Your logs confirm this is active
+  # This ensures isolated networking for the job and its services.
+  # Your runner logs confirm FF_NETWORK_PER_BUILD:true is active.
+  FF_NETWORK_PER_BUILD: "true"
 
-  TARGET_REGISTRY: "10.203.0.3:5050"
+  # Your registry and image details
+  TARGET_REGISTRY: "10.203.0.3:5050" # Using the IP that worked with Kaniko
   IMAGE_PATH_IN_REGISTRY: "mim/test-project"
   IMAGE_TAG: "16-alpine-prod"
   FULL_IMAGE_NAME: "${TARGET_REGISTRY}/${IMAGE_PATH_IN_REGISTRY}:${IMAGE_TAG}"
 
+# The image for the job itself, containing the Docker CLI
 image: docker:24.0.5
 
 services:
+  # The Docker-in-Docker service
   - name: docker:24.0.5-dind
-    alias: docker
-    # Command for the DinD daemon
+    alias: docker # This alias is what DOCKER_HOST refers to
+    # Command to start the DinD daemon, listening on TCP, without TLS, trusting your registry
     command: ["--host=tcp://0.0.0.0:2375", "--tls=false", "--insecure-registry=${TARGET_REGISTRY}"]
 
 build-and-push:
@@ -25,36 +33,26 @@ build-and-push:
   script:
     - |
       echo "Waiting for Docker daemon (DinD service) to become reachable..."
-      retries=25 # Increased wait time
+      retries=30 # Wait up to 60 seconds (30 retries * 2 seconds)
       success=false
       while [ $retries -gt 0 ]; do
-        if command -v nslookup >/dev/null 2>&1; then
-          if ! nslookup docker >/dev/null 2>&1; then
-            echo "DNS lookup for 'docker' failed. Retrying... ($retries attempts left)"
-            sleep 2; retries=$((retries - 1)); continue
-          fi
-        elif command -v getent >/dev/null 2>&1; then # Fallback DNS check
-          if ! getent hosts docker >/dev/null 2>&1; then
-            echo "Cannot resolve 'docker' using getent. Retrying... ($retries attempts left)"
-            sleep 2; retries=$((retries - 1)); continue
-          fi
-        fi
-        
-        if docker info >/dev/null 2>&1; then
+        # Attempt to connect and get info from the DinD service
+        if docker info > /dev/null 2>&1; then
           echo "Docker daemon is ready."
           success=true
           break
         fi
-        echo "DNS for 'docker' might resolve, but 'docker info' failed. Waiting for daemon... ($retries attempts left)"
+        echo "DinD service not ready yet. Retrying... ($retries attempts left)"
         sleep 2
         retries=$((retries - 1))
       done
 
       if [ "$success" = "false" ]; then
-        echo "Docker daemon (DinD service) failed to start or become reachable via alias 'docker'."
-        echo "CRITICAL ACTION: Ensure the Docker daemon on the machine HOSTING your GitLab Runner container, AND the GitLab Runner container itself, have been RESTARTED."
-        echo "Final 'docker info' attempt:"
-        docker info
+        echo "Failed to connect to Docker daemon (DinD service) at 'docker:2375' after multiple retries."
+        echo "This typically indicates a GitLab Runner networking or service lifecycle issue."
+        echo "CRITICAL: Please ensure the Docker daemon on the machine HOSTING your GitLab Runner container, AND the GitLab Runner container itself, have been RESTARTED."
+        echo "Final attempt to get 'docker info' (will likely show DNS or connection error):"
+        docker info # This will print the error for debugging.
         exit 1
       fi
     - docker info
@@ -65,3 +63,4 @@ build-and-push:
     - echo "Pushing Docker image to Container Registry..."
     - docker push "$FULL_IMAGE_NAME"
     - echo "Image '$FULL_IMAGE_NAME' pushed successfully."
+
