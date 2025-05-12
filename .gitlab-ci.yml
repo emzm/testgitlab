@@ -2,75 +2,28 @@ stages:
   - build
 
 variables:
-  DOCKER_HOST: tcp://docker:2375
-  DOCKER_TLS_CERTDIR: "" # Disable TLS for DinD communications
-
-  TARGET_REGISTRY_ADDRESS: "10.203.0.3:5050"
-  IMAGE_PATH_IN_REGISTRY: "mim/test-project"
-  IMAGE_TAG: "16-alpine-prod"
-  FULL_IMAGE_NAME: "${TARGET_REGISTRY_ADDRESS}/${IMAGE_PATH_IN_REGISTRY}:${IMAGE_TAG}"
-
-image: docker:20.10.16 # Job image with Docker CLI
-
-services:
-  - name: docker:20.10.16-dind
-    alias: docker
-    # CRITICAL: Add the command back to configure the DinD daemon itself
-    # to trust your insecure registry.
-    command: [
-      "--host=tcp://0.0.0.0:2375",    # Ensure DinD listens on TCP for the job
-      "--tls=false",                  # Disable TLS for the DinD daemon
-      "--insecure-registry=${TARGET_REGISTRY_ADDRESS}" # Tell DinD to trust your IP:port
-    ]
+  DOCKER_REGISTRY: "10.203.0.3:5050"  # Using local IP instead of hostname
+  IMAGE_NAME: "node-alpine"
+  IMAGE_TAG: "16-alpine-prod1"
+  GROUP_NAME: "mim"
+  PROJECT_NAME: "test-project"
+  REGISTRY_URL: "$DOCKER_REGISTRY/$GROUP_NAME/$PROJECT_NAME"
 
 build-and-push:
   stage: build
-  # No 'before_script' needed to create /etc/docker/daemon.json in the job container now,
-  # because the DinD service itself will be configured to trust the insecure registry.
+  image:
+    name: gcr.io/kaniko-project/executor:v1.23.2-debug
+    entrypoint: [""]
   script:
-    #- echo "DOCKER_HOST is: $DOCKER_HOST"
-    - echo "DinD service is being started with --insecure-registry=${TARGET_REGISTRY_ADDRESS}"
-    - |
-      echo "Waiting for DinD service at 'docker:2375'..."
-      if ! command -v nc > /dev/null; then 
-        echo "netcat (nc) not found, installing..."
-        apk update && apk add --no-cache netcat-openbsd || echo "Failed to install netcat."
-      fi
-      
-      retries=30; success=false
-      for i in $(seq 1 $retries); do
-        # Use nc if available, otherwise just docker info
-        if command -v nc > /dev/null && nc -w 2 -z docker 2375; then
-          echo "TCP port 2375 on 'docker' is open. Checking 'docker info' (Attempt $i/$retries)..."
-          if docker info > /dev/null 2>&1; then
-            echo "DinD service is responsive!"; success=true; break
-          else
-            echo "'docker info' failed. DinD daemon might not be fully initialized."
-          fi
-        elif ! command -v nc > /dev/null && docker info > /dev/null 2>&1; then # Fallback if nc not installed
-           echo "DinD service is responsive (docker info check, nc not available)! Attempt $i/$retries."; success=true; break
-        else
-          echo "Cannot connect to 'docker:2375' or 'docker info' failed. Attempt $i/$retries."
-        fi
-        sleep 2
-      done
-
-      if [ "$success" = "false" ]; then
-        echo "Failed to connect to DinD service. CRITICAL: Check runner logs for 'Service ... already created' and ensure host Docker and runner were restarted after full Docker resource cleanup.";
-        docker info; exit 1
-      fi
-    # Verify that the DinD daemon (service) has the insecure-registry configured
-    - echo "Verifying DinD daemon's 'Insecure Registries' configuration..."
-    - docker info | grep -A 3 -i "Insecure Registries:" || echo "Could not grep 'Insecure Registries' from DinD's docker info."
+    # Create Docker config for authentication
+    - mkdir -p /kaniko/.docker
+    - echo "{\"auths\":{\"${DOCKER_REGISTRY}\":{\"auth\":\"$(printf "%s:%s" "${CI_REGISTRY_USER}" "${CI_REGISTRY_PASSWORD}" | base64 | tr -d '\n')\"}}}" > /kaniko/.docker/config.json
     
-    #- echo "Logging in to Container Registry: $TARGET_REGISTRY_ADDRESS"
-    - docker login -u "$CI_REGISTRY_USER" -p "$CI_REGISTRY_PASSWORD" "$TARGET_REGISTRY_ADDRESS"
-    
-    #- echo "Building Docker image: $FULL_IMAGE_NAME"
-    - docker build -t "$FULL_IMAGE_NAME" .
-    
-    - echo "Pushing Docker image to Container Registry..."
-    - docker push "$FULL_IMAGE_NAME"
-    
-    - echo "Image '$FULL_IMAGE_NAME' pushed successfully."
-
+    # Build and push with Kaniko
+    - /kaniko/executor
+      --context "${CI_PROJECT_DIR}"
+      --dockerfile "${CI_PROJECT_DIR}/Dockerfile"
+      --destination "$REGISTRY_URL:$IMAGE_TAG"
+      --insecure
+      --skip-tls-verify
+      --verbosity debug
