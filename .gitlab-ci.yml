@@ -2,57 +2,56 @@ stages:
   - build
 
 variables:
-  # Standard DinD configuration: job's Docker CLI talks to 'docker' service via TCP
   DOCKER_HOST: tcp://docker:2375
-  # Disable TLS for DinD in CI
-  DOCKER_TLS_CERTDIR: ""
-  # Recommended storage driver for DinD
-  DOCKER_DRIVER: overlay2
-  # This ensures isolated networking for the job and its services.
-  # Your runner logs confirm FF_NETWORK_PER_BUILD:true is active.
-  FF_NETWORK_PER_BUILD: "true"
+  DOCKER_TLS_CERTDIR: "" # Disable TLS for DinD communications
+  # DOCKER_DRIVER: overlay2 # Good practice, but not essential for initial connection
 
-  # Your registry and image details
-  TARGET_REGISTRY: "10.203.0.3:5050" # Using the IP that worked with Kaniko
+  TARGET_REGISTRY: "10.203.0.3:5050" # Your working IP-based registry
   IMAGE_PATH_IN_REGISTRY: "mim/test-project"
   IMAGE_TAG: "16-alpine-prod"
   FULL_IMAGE_NAME: "${TARGET_REGISTRY}/${IMAGE_PATH_IN_REGISTRY}:${IMAGE_TAG}"
 
-# The image for the job itself, containing the Docker CLI
-image: docker:24.0.5
+# Use a common stable version for the Docker CLI in the job
+image: docker:20.10.16
 
 services:
-  # The Docker-in-Docker service
-  - name: docker:24.0.5-dind
-    alias: docker # This alias is what DOCKER_HOST refers to
-    # Command to start the DinD daemon, listening on TCP, without TLS, trusting your registry
-    command: ["--host=tcp://0.0.0.0:2375", "--tls=false", "--insecure-registry=${TARGET_REGISTRY}"]
+  # Use a matching stable version for the DinD service
+  - name: docker:20.10.16-dind
+    alias: docker # This is the hostname the job will use for DOCKER_HOST
 
-build-and-push:
+build:
   stage: build
   script:
+    - echo "DOCKER_HOST is: $DOCKER_HOST"
     - |
-      echo "Waiting for Docker daemon (DinD service) to become reachable..."
-      retries=30 # Wait up to 60 seconds (30 retries * 2 seconds)
+      echo "Waiting for DinD service at 'docker:2375'..."
+      # Add netcat for a more reliable TCP check first
+      if ! command -v nc > /dev/null; then apk add --no-cache netcat-openbsd; fi
+      
+      retries=30
       success=false
-      while [ $retries -gt 0 ]; do
-        # Attempt to connect and get info from the DinD service
-        if docker info > /dev/null 2>&1; then
-          echo "Docker daemon is ready."
-          success=true
-          break
+      for i in $(seq 1 $retries); do
+        if nc -w 2 -z docker 2375; then
+          echo "TCP port 2375 on 'docker' is open. Checking 'docker info'..."
+          if docker info > /dev/null 2>&1; then
+            echo "DinD service is responsive!"
+            success=true
+            break
+          else
+            echo "'docker info' failed. DinD daemon might not be fully initialized. Attempt $i/$retries."
+          fi
+        else
+          echo "Cannot connect to 'docker:2375' via TCP (nc check). Attempt $i/$retries."
         fi
-        echo "DinD service not ready yet. Retrying... ($retries attempts left)"
         sleep 2
-        retries=$((retries - 1))
       done
 
       if [ "$success" = "false" ]; then
-        echo "Failed to connect to Docker daemon (DinD service) at 'docker:2375' after multiple retries."
-        echo "This typically indicates a GitLab Runner networking or service lifecycle issue."
-        echo "CRITICAL: Please ensure the Docker daemon on the machine HOSTING your GitLab Runner container, AND the GitLab Runner container itself, have been RESTARTED."
-        echo "Final attempt to get 'docker info' (will likely show DNS or connection error):"
-        docker info # This will print the error for debugging.
+        echo "Failed to connect to DinD service at 'docker:2375' after $retries attempts."
+        echo "The 'WARNING: Service ... is already created. Ignoring.' in earlier logs is the most likely cause."
+        echo "Ensure thorough cleanup of old Docker resources on the runner's host and restart of host Docker + runner container."
+        echo "Final 'docker info' attempt (will show connection error):"
+        docker info
         exit 1
       fi
     - docker info
@@ -63,4 +62,3 @@ build-and-push:
     - echo "Pushing Docker image to Container Registry..."
     - docker push "$FULL_IMAGE_NAME"
     - echo "Image '$FULL_IMAGE_NAME' pushed successfully."
-
