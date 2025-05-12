@@ -2,7 +2,7 @@ stages:
   - build
 
 variables:
-  DOCKER_REGISTRY: "10.203.0.3:5050"   # Use your local registry IP and port
+  DOCKER_REGISTRY: "10.203.0.3:5050"  # Your internal Docker registry
   IMAGE_NAME: "node-alpine"
   IMAGE_TAG: "16-alpine-prod"
   GROUP_NAME: "mim"
@@ -12,10 +12,12 @@ variables:
 build-and-push:
   stage: build
   image: quay.io/podman/stable:latest
-  services: []
   script:
     - echo "🔧 Building image with Podman..."
     - podman build -f Dockerfile -t "$REGISTRY_URL:$IMAGE_TAG" .
+
+    - echo "🔐 Logging into registry..."
+    - podman login $DOCKER_REGISTRY -u "$CI_REGISTRY_USER" -p "$CI_REGISTRY_PASSWORD" --tls-verify=false
 
     - echo "🚀 Pushing image to registry..."
     - podman push --tls-verify=false "$REGISTRY_URL:$IMAGE_TAG"
