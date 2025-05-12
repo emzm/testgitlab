@@ -2,29 +2,20 @@ stages:
   - build
 
 variables:
-  DOCKER_REGISTRY: "gitlab-prod.senaei.app:5050"  # Using local IP instead of hostname
+  DOCKER_REGISTRY: "10.203.0.3:5050"   # Use your local registry IP and port
   IMAGE_NAME: "node-alpine"
-  IMAGE_TAG: "16-alpine-prod3"
+  IMAGE_TAG: "16-alpine-prod"
   GROUP_NAME: "mim"
   PROJECT_NAME: "test-project"
   REGISTRY_URL: "$DOCKER_REGISTRY/$GROUP_NAME/$PROJECT_NAME"
 
 build-and-push:
   stage: build
-  image:
-    name: gcr.io/kaniko-project/executor:v1.23.2-debug
-    entrypoint: [""]
+  image: quay.io/podman/stable:latest
+  services: []
   script:
-    # Create Docker config for authentication
-    - mkdir -p /kaniko/.docker
-    - echo "{\"auths\":{\"${DOCKER_REGISTRY}\":{\"auth\":\"$(printf "%s:%s" "${CI_REGISTRY_USER}" "${CI_REGISTRY_PASSWORD}" | base64 | tr -d '\n')\"}}}" > /kaniko/.docker/config.json
+    - echo "🔧 Building image with Podman..."
+    - podman build -f Dockerfile -t "$REGISTRY_URL:$IMAGE_TAG" .
 
-    # Build and push with Kaniko
-    - /kaniko/executor
-      --context "${CI_PROJECT_DIR}"
-      --dockerfile "${CI_PROJECT_DIR}/Dockerfile"
-      --destination "$REGISTRY_URL:$IMAGE_TAG"
-      --insecure
-      --skip-tls-verify
-      --insecure-registry=gitlab-prod.senaei.app:5050
-      --verbosity debug
+    - echo "🚀 Pushing image to registry..."
+    - podman push --tls-verify=false "$REGISTRY_URL:$IMAGE_TAG"
