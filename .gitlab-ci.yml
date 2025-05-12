@@ -5,70 +5,59 @@ variables:
   DOCKER_HOST: tcp://docker:2375
   DOCKER_TLS_CERTDIR: ""
   DOCKER_DRIVER: overlay2
-  FF_NETWORK_PER_BUILD: "true"
+  FF_NETWORK_PER_BUILD: "true" # Your logs confirm this is active
 
-  TARGET_REGISTRY: "10.203.0.3:5050"
+  TARGET_REGISTRY: "10.203.0.3:5050" # Using the IP that worked with Kaniko
   IMAGE_PATH_IN_REGISTRY: "mim/test-project"
-  IMAGE_TAG: "16-alpine-prod1"
+  IMAGE_TAG: "16-alpine-prod"
   FULL_IMAGE_NAME: "${TARGET_REGISTRY}/${IMAGE_PATH_IN_REGISTRY}:${IMAGE_TAG}"
 
-image: docker:24.0.5
+image: docker:24.0.5 # Job container with Docker CLI
 
 services:
+  # Simplest DinD service definition. GitLab Runner should alias this to 'docker'.
   - name: docker:24.0.5-dind
-    alias: docker # This is the hostname used by DOCKER_HOST
-    # Ensure DinD listens on all interfaces for TCP, disable TLS, and trust your registry
-    command: [
-        "--storage-driver=overlay2",
-        "--host=tcp://0.0.0.0:2375", # Make sure it listens on the network interface
-        "--tls=false",
-        "--insecure-registry=${TARGET_REGISTRY}"
-    ]
+    alias: docker # Explicitly define the alias for clarity
 
 build-and-push:
   stage: build
   script:
     - |
       echo "Waiting for Docker daemon in service container (docker:dind) to start..."
-      retries=45 # Increased retries for more wait time
+      retries=45
       success=false
+      # Wait loop for DinD service
       while [ $retries -gt 0 ]; do
-        # Try connecting to the DinD service using nc (netcat) if available, or fallback to docker info
-        # Check if nc is available, if not, just proceed to docker info
-        if command -v nc >/dev/null 2>&1; then
-          # Try to connect to docker:2375. Timeout after 1 second.
-          if nc -w 1 -z docker 2375; then
-            echo "TCP connection to docker:2375 successful. Checking docker info..."
-            if docker info >/dev/null 2>&1; then
-              echo "Docker daemon is ready."
-              success=true
-              break
-            else
-              echo "Connected to port, but docker info failed. Retrying..."
-            fi
-          else
-            echo "Cannot connect to docker:2375 (nc check). Retrying..."
+        # First, check if the hostname 'docker' can be resolved
+        if command -v nslookup >/dev/null 2>&1; then
+          if ! nslookup docker >/dev/null 2>&1; then
+            echo "DNS lookup for 'docker' failed. Retrying... ($retries attempts left)"
+            sleep 2; retries=$((retries - 1)); continue
           fi
-        else
-          # Fallback if nc is not available
-          if docker info >/dev/null 2>&1; then
-             echo "Docker daemon is ready (docker info check)."
-             success=true
-             break
-          else
-            echo "Cannot connect to docker:2375 (docker info check). Retrying..."
+        elif command -v getent >/dev/null 2>&1; then
+          if ! getent hosts docker >/dev/null 2>&1; then
+            echo "Cannot resolve 'docker' using getent. Retrying... ($retries attempts left)"
+            sleep 2; retries=$((retries - 1)); continue
           fi
         fi
-        echo "Waiting for docker daemon... ($retries attempts left)"
+        
+        # If DNS resolves (or we can't check it directly), try 'docker info'
+        if docker info >/dev/null 2>&1; then
+          echo "Docker daemon is ready."
+          success=true
+          break
+        fi
+        echo "DNS for 'docker' might be resolving, but 'docker info' failed. Waiting for daemon... ($retries attempts left)"
         sleep 2
         retries=$((retries - 1))
       done
 
       if [ "$success" = "false" ]; then
-        echo "Docker daemon (docker:dind service) failed to start or become reachable at 'docker:2375' within the timeout period."
-        echo "This could be due to DNS resolution issues for the 'docker' service alias, or the DinD service itself failing to initialize."
-        echo "Final 'docker info' attempt (will likely show connection or DNS error):"
-        docker info
+        echo "Docker daemon (docker:dind service) failed to start or become reachable via alias 'docker'."
+        echo "This is likely due to a GitLab Runner or Docker networking issue on the runner host."
+        echo "ACTION REQUIRED: Please ensure the GitLab Runner service AND the Docker daemon on its host machine have been restarted."
+        echo "Final 'docker info' attempt (will likely show DNS or connection error):"
+        docker info # This will print the error for debugging.
         exit 1
       fi
     - docker info
