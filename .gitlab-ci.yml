@@ -4,7 +4,7 @@ stages:
 variables:
   DOCKER_REGISTRY: "10.203.0.3:5050"  # Using local IP instead of hostname
   IMAGE_NAME: "node-alpine"
-  IMAGE_TAG: "16-alpine-prod1"
+  IMAGE_TAG: "16-alpine-prod"
   GROUP_NAME: "mim"
   PROJECT_NAME: "test-project"
   REGISTRY_URL: "$DOCKER_REGISTRY/$GROUP_NAME/$PROJECT_NAME"
@@ -14,19 +14,18 @@ build-and-push:
   image: docker:24.0.5
   services:
     - name: docker:24.0.5-dind
-      alias: docker-dind
-      command: ["--insecure-registry=10.203.0.3:5050", "--tls=false"]
+      command: ["--insecure-registry=10.203.0.3:5050", "--tls=false", "--host=tcp://0.0.0.0:2375", "--host=unix:///tmp/docker.sock"]
   variables:
-    # Use a different socket path to avoid conflicts
-    DOCKER_HOST: tcp://docker-dind:2375
+    # Use TCP connection instead of socket
+    DOCKER_HOST: tcp://docker:2375
     # Disable TLS
     DOCKER_TLS_CERTDIR: ""
-    # Use FF_NETWORK_PER_BUILD to isolate build network
-    FF_NETWORK_PER_BUILD: "true"
+    # Improve performance with overlayfs
+    DOCKER_DRIVER: overlay2
   script:
-    - sleep 20  # Give Docker daemon more time to start
-    - docker info || true
-    - echo "$CI_REGISTRY_PASSWORD" | docker login $DOCKER_REGISTRY -u "$CI_REGISTRY_USER" --password-stdin
+    - sleep 30  # Give Docker daemon more time to start
+    - docker info || echo "Docker info failed but continuing..."
+    - docker login -u "$CI_REGISTRY_USER" -p "$CI_REGISTRY_PASSWORD" $DOCKER_REGISTRY
     - docker build -t $IMAGE_NAME:$IMAGE_TAG .
     - docker tag $IMAGE_NAME:$IMAGE_TAG $REGISTRY_URL:$IMAGE_TAG
     - docker push $REGISTRY_URL:$IMAGE_TAG
