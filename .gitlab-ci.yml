@@ -5,9 +5,6 @@ variables:
   DOCKER_REGISTRY: "gitlab-prod.senaei.app:5050"
   IMAGE_NAME: "node:alpine"
   IMAGE_TAG: "16-alpine-prod"
-  DOCKER_TLS_CERTDIR: ""
-  DOCKER_USERNAME: $CI_REGISTRY_USER
-  DOCKER_PASSWORD: $CI_REGISTRY_PASSWORD
   GROUP_NAME: "mim"
   PROJECT_NAME: "test-project"
   REGISTRY_URL: "$DOCKER_REGISTRY/$GROUP_NAME/$PROJECT_NAME"
@@ -15,15 +12,16 @@ variables:
 build-and-push:
   stage: build
   image: docker:24.0.5
-  services:
-    - name: docker:24.0.5-dind
   variables:
-    DOCKER_HOST: tcp://docker:2375
     DOCKER_DRIVER: overlay2
+    # Use this format for mounting volumes in GitLab CI
+    DOCKER_HOST: unix:///var/run/docker.sock
+  # Tell GitLab to run this in a privileged container
+  tags:
+    - privileged
   script:
-    - sleep 15
     - docker info
-    - echo "$DOCKER_PASSWORD" | docker login $DOCKER_REGISTRY -u "$DOCKER_USERNAME" --password-stdin
+    - echo "$CI_REGISTRY_PASSWORD" | docker login $DOCKER_REGISTRY -u "$CI_REGISTRY_USER" --password-stdin
     - docker build -t $IMAGE_NAME:$IMAGE_TAG .
     - docker tag $IMAGE_NAME:$IMAGE_TAG $REGISTRY_URL:$IMAGE_TAG
     - docker push $REGISTRY_URL:$IMAGE_TAG
