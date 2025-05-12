@@ -22,7 +22,7 @@ services:
 build:
   stage: build
   script:
-    - echo "DOCKER_HOST is: $DOCKER_HOST"
+    #- echo "DOCKER_HOST is: $DOCKER_HOST"
     - |
       echo "Waiting for DinD service at 'docker:2375'..."
       # Add netcat for a more reliable TCP check first
