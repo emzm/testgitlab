@@ -2,7 +2,7 @@ stages:
   - build
 
 variables:
-  DOCKER_REGISTRY: "gitlab-prod.senaei.app:5050"
+  DOCKER_REGISTRY: "10.203.0.3:5050"  # Using local IP instead of hostname
   IMAGE_NAME: "node-alpine"
   IMAGE_TAG: "16-alpine-prod"
   GROUP_NAME: "mim"
@@ -17,7 +17,6 @@ build-and-push:
   script:
     # Create Docker config for authentication
     - mkdir -p /kaniko/.docker
-    # Use base64 encoding for auth as recommended in the GitLab docs
     - echo "{\"auths\":{\"${DOCKER_REGISTRY}\":{\"auth\":\"$(printf "%s:%s" "${CI_REGISTRY_USER}" "${CI_REGISTRY_PASSWORD}" | base64 | tr -d '\n')\"}}}" > /kaniko/.docker/config.json
     
     # Build and push with Kaniko
