@@ -18,7 +18,7 @@ build-and-push:
     # Create Docker config for authentication
     - mkdir -p /kaniko/.docker
     - echo "{\"auths\":{\"${DOCKER_REGISTRY}\":{\"auth\":\"$(printf "%s:%s" "${CI_REGISTRY_USER}" "${CI_REGISTRY_PASSWORD}" | base64 | tr -d '\n')\"}}}" > /kaniko/.docker/config.json
-    
+
     # Build and push with Kaniko
     - /kaniko/executor
       --context "${CI_PROJECT_DIR}"
@@ -26,4 +26,5 @@ build-and-push:
       --destination "$REGISTRY_URL:$IMAGE_TAG"
       --insecure
       --skip-tls-verify
+      --insecure-registry=gitlab-prod.senaei.app:5050
       --verbosity debug
