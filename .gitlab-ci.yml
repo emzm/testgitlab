@@ -2,42 +2,26 @@ stages:
   - build
 
 variables:
-  # DOCKER_HOST tells the Docker CLI in the job to connect to the Docker daemon
-  # in the 'docker:dind' service via TCP. 'docker' is the default hostname for the service.
   DOCKER_HOST: tcp://docker:2375
-  # Disable TLS for communication between the job's Docker CLI and the DinD service.
   DOCKER_TLS_CERTDIR: ""
-  # Recommended storage driver for DinD for better performance and stability.
   DOCKER_DRIVER: overlay2
-  # This GitLab feature flag ensures each build job gets its own Docker network,
-  # which helps with service name resolution (like 'docker' for the DinD service).
-  # Your runner logs indicate FF_NETWORK_PER_BUILD:true is already active.
-  FF_NETWORK_PER_BUILD: "true"
+  FF_NETWORK_PER_BUILD: "true" # Ensures isolated network per build
 
-  # Define variables for your target registry and image details.
-  # Using the IP address that previously worked with Kaniko.
-  TARGET_REGISTRY: "10.203.0.3:5050"
-  IMAGE_PATH_IN_REGISTRY: "mim/test-project" # Your group/project path in the registry
+  TARGET_REGISTRY: "10.203.0.3:5050" # Your working IP-based registry
+  IMAGE_PATH_IN_REGISTRY: "mim/test-project"
   IMAGE_TAG: "16-alpine-prod"
-  # Construct the full image name for tagging and pushing.
   FULL_IMAGE_NAME: "${TARGET_REGISTRY}/${IMAGE_PATH_IN_REGISTRY}:${IMAGE_TAG}"
 
-# Use a specific version of the official Docker image for the CI job.
-# This image contains the Docker CLI.
-image: docker:24.0.5
+image: docker:24.0.5 # For the job's Docker CLI
 
 services:
-  # This service provides the Docker daemon (Docker-in-Docker).
   - name: docker:24.0.5-dind
-    alias: docker # The hostname 'docker' is used in DOCKER_HOST.
-    # Pass specific commands to the 'dockerd' (Docker daemon) process
-    # running inside the 'docker:dind' service container.
+    alias: docker # Hostname for the DinD service
     command: [
-        "--storage-driver=overlay2",      # Explicitly set the storage driver for the DinD daemon.
-        "--host=tcp://0.0.0.0:2375",      # Ensure the DinD daemon listens on TCP for the job container.
-        # It will also try to create its default unix socket at /var/run/docker.sock *inside its container*.
-        "--tls=false",                    # Disable TLS for the DinD daemon itself.
-        "--insecure-registry=${TARGET_REGISTRY}" # Tell the DinD daemon to trust your specific registry.
+      "--storage-driver=overlay2",
+      "--host=tcp://0.0.0.0:2375", # DinD listens on TCP for the job container
+      "--tls=false",               # DinD daemon itself doesn't use TLS
+      "--insecure-registry=${TARGET_REGISTRY}" # DinD trusts your specific registry
     ]
 
 build-and-push:
@@ -45,39 +29,21 @@ build-and-push:
   script:
     - |
       echo "Waiting for Docker daemon in service container (docker:dind) to start..."
-      retries=30 # Number of times to check for the Docker daemon.
-      success=false
-      # Loop to wait for the Docker daemon to become responsive.
+      retries=30; success=false
       while [ $retries -gt 0 ]; do
-        # Attempt to get 'docker info'. Suppress output if successful.
         if docker info >/dev/null 2>&1; then
-          echo "Docker daemon is ready."
-          success=true
-          break # Exit the loop if 'docker info' succeeds.
+          echo "Docker daemon is ready."; success=true; break
         fi
-        echo "Waiting for docker daemon... ($retries attempts left)"
-        sleep 2 # Wait for 2 seconds before the next attempt.
-        retries=$((retries - 1))
+        echo "Waiting for docker daemon... ($retries attempts left)"; sleep 2; retries=$((retries - 1))
       done
-
-      # After the loop, check if the Docker daemon started.
       if [ "$success" = "false" ]; then
-        echo "Docker daemon (docker:dind service) failed to start within the timeout period."
-        echo "This usually indicates a problem with the GitLab Runner configuration (e.g., not running in privileged mode) or a conflicting setup on the runner host."
-        echo "Final 'docker info' attempt (will likely show connection error to 'docker:2375'):"
-        docker info # This will print the connection error for debugging.
-        exit 1      # Exit the job with an error code.
+        echo "Docker daemon (docker:dind service) failed to start within the timeout period."; docker info; exit 1
       fi
-    # If the daemon is ready, print its information.
     - docker info
     #- echo "Logging in to Container Registry: $TARGET_REGISTRY"
-    # Log in to your private registry using predefined CI variables for credentials.
     - docker login -u "$CI_REGISTRY_USER" -p "$CI_REGISTRY_PASSWORD" "$TARGET_REGISTRY"
     #- echo "Building Docker image: $FULL_IMAGE_NAME"
-    # Build the Docker image from the Dockerfile in the current directory (.).
-    # Tag it with the full name, including the registry.
     - docker build -t "$FULL_IMAGE_NAME" .
     - echo "Pushing Docker image to Container Registry..."
-    # Push the built and tagged image.
     - docker push "$FULL_IMAGE_NAME"
     - echo "Image '$FULL_IMAGE_NAME' pushed successfully."
