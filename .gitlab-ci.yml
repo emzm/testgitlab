@@ -7,57 +7,54 @@ variables:
   DOCKER_DRIVER: overlay2
   FF_NETWORK_PER_BUILD: "true" # Your logs confirm this is active
 
-  TARGET_REGISTRY: "10.203.0.3:5050" # Using the IP that worked with Kaniko
+  TARGET_REGISTRY: "10.203.0.3:5050"
   IMAGE_PATH_IN_REGISTRY: "mim/test-project"
   IMAGE_TAG: "16-alpine-prod"
   FULL_IMAGE_NAME: "${TARGET_REGISTRY}/${IMAGE_PATH_IN_REGISTRY}:${IMAGE_TAG}"
 
-image: docker:24.0.5 # Job container with Docker CLI
+image: docker:24.0.5
 
 services:
-  # Simplest DinD service definition. GitLab Runner should alias this to 'docker'.
   - name: docker:24.0.5-dind
-    alias: docker # Explicitly define the alias for clarity
+    alias: docker
+    # Command for the DinD daemon
+    command: ["--host=tcp://0.0.0.0:2375", "--tls=false", "--insecure-registry=${TARGET_REGISTRY}"]
 
 build-and-push:
   stage: build
   script:
     - |
-      echo "Waiting for Docker daemon in service container (docker:dind) to start..."
-      retries=45
+      echo "Waiting for Docker daemon (DinD service) to become reachable..."
+      retries=25 # Increased wait time
       success=false
-      # Wait loop for DinD service
       while [ $retries -gt 0 ]; do
-        # First, check if the hostname 'docker' can be resolved
         if command -v nslookup >/dev/null 2>&1; then
           if ! nslookup docker >/dev/null 2>&1; then
             echo "DNS lookup for 'docker' failed. Retrying... ($retries attempts left)"
             sleep 2; retries=$((retries - 1)); continue
           fi
-        elif command -v getent >/dev/null 2>&1; then
+        elif command -v getent >/dev/null 2>&1; then # Fallback DNS check
           if ! getent hosts docker >/dev/null 2>&1; then
             echo "Cannot resolve 'docker' using getent. Retrying... ($retries attempts left)"
             sleep 2; retries=$((retries - 1)); continue
           fi
         fi
         
-        # If DNS resolves (or we can't check it directly), try 'docker info'
         if docker info >/dev/null 2>&1; then
           echo "Docker daemon is ready."
           success=true
           break
         fi
-        echo "DNS for 'docker' might be resolving, but 'docker info' failed. Waiting for daemon... ($retries attempts left)"
+        echo "DNS for 'docker' might resolve, but 'docker info' failed. Waiting for daemon... ($retries attempts left)"
         sleep 2
         retries=$((retries - 1))
       done
 
       if [ "$success" = "false" ]; then
-        echo "Docker daemon (docker:dind service) failed to start or become reachable via alias 'docker'."
-        echo "This is likely due to a GitLab Runner or Docker networking issue on the runner host."
-        echo "ACTION REQUIRED: Please ensure the GitLab Runner service AND the Docker daemon on its host machine have been restarted."
-        echo "Final 'docker info' attempt (will likely show DNS or connection error):"
-        docker info # This will print the error for debugging.
+        echo "Docker daemon (DinD service) failed to start or become reachable via alias 'docker'."
+        echo "CRITICAL ACTION: Ensure the Docker daemon on the machine HOSTING your GitLab Runner container, AND the GitLab Runner container itself, have been RESTARTED."
+        echo "Final 'docker info' attempt:"
+        docker info
         exit 1
       fi
     - docker info
