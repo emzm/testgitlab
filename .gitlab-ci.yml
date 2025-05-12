@@ -1,36 +1,35 @@
 stages:
   - build
-  - test
-  - deploy
-
-# Use Docker-in-Docker for CI/CD
-services:
-  - docker:24.0.5-dind
-
-# The Docker image to run
-image: docker:24.0.5
 
 variables:
-  # Tell Docker where the Docker daemon is running
-  DOCKER_HOST: tcp://docker:2375
-  DOCKER_DRIVER: overlay2
+  DOCKER_REGISTRY: "gitlab-prod.senaei.app:5050"
+  IMAGE_NAME: "node:alpine"
+  IMAGE_TAG: "16-alpine-prod"
+  # TLS configuration
+  DOCKER_TLS_CERTDIR: "/certs"  # Enable TLS with proper certificate directory
+  DOCKER_HOST: tcp://docker:2376
+  DOCKER_TLS_VERIFY: 1
+  DOCKER_CERT_PATH: "/certs/client"
+  # Registry authentication
+  DOCKER_USERNAME: $CI_REGISTRY_USER
+  DOCKER_PASSWORD: $CI_REGISTRY_PASSWORD
+  
+  # Project variables
+  GROUP_NAME: "mim"
+  PROJECT_NAME: "test-project"
+  REGISTRY_URL: "$DOCKER_REGISTRY/$GROUP_NAME/$PROJECT_NAME"
 
-before_script:
-  - apk update && apk add --no-cache curl git
-  - docker info  # Verify Docker daemon connection
-
-build:
+build-and-push:
   stage: build
+  image: docker:24.0.5
+  services:
+    - name: docker:24.0.5-dind
+      command: ["--tls=true"]
   script:
-    - docker build -t my-image .
-    - docker run my-image /bin/bash -c "echo 'Building Docker Image'"
-
-test:
-  stage: test
-  script:
-    - docker run my-image /bin/bash -c "echo 'Running Tests'"
-
-deploy:
-  stage: deploy
-  script:
-    - docker push my-image
+    - sleep 10  # Give Docker daemon more time to start
+    - docker info  # Verify Docker is running
+    - echo "$DOCKER_PASSWORD" | docker login $DOCKER_REGISTRY -u "$DOCKER_USERNAME" --password-stdin
+    - docker build -t $IMAGE_NAME:$IMAGE_TAG .
+    - docker tag $IMAGE_NAME:$IMAGE_TAG $REGISTRY_URL:$IMAGE_TAG
+    - docker push $REGISTRY_URL:$IMAGE_TAG
+    - echo "Image successfully pushed to $REGISTRY_URL:$IMAGE_TAG"
