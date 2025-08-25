@@ -1,22 +1,24 @@
 stages:
   - mirror
 
-mirror-to-github:
+mirror_to_github:
   stage: mirror
   image: alpine:latest
+  variables:
+    GIT_STRATEGY: none   # we clone ourselves; skip GitLab's checkout
   before_script:
     - apk add --no-cache git
-    # Configure Git identity
     - git config --global user.email "zeeshan284@gmail.com"
     - git config --global user.name "emzm"
+  script: |
+    set -e
+    # Clone this GitLab repo with all branches & tags
+    git clone --mirror "$CI_REPOSITORY_URL" repo.git
+    cd repo.git
 
-  script:
-    # Clone the repo with all refs
-    - git clone --mirror "$CI_REPOSITORY_URL" repo.git
-    - cd repo.git
+    # Show target (without token) for debugging
+    echo "Pushing to: https://$GITHUB_USER1@github.com/$GITHUB_USER1/$GITHUB_REPO.git"
 
-    # Add GitHub as remote (credentials from variables)
-    - git remote add github https://$GITHUB_USER1:$GITHUB_TOKEN1@github.com/$GITHUB_USER1/$testgitlab.git
-
-    # Push everything (branches + tags) to GitHub
-    - git push --mirror github
+    # Add GitHub remote and mirror-push everything
+    git remote add github "https://$GITHUB_USER1:$GITHUB_TOKEN1@github.com/$GITHUB_USER1/testgitlab.git"
+    git push --mirror github
