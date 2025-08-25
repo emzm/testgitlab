@@ -16,7 +16,7 @@ mirror-to-github:
     - cd repo.git
 
     # Add GitHub as remote (credentials from variables)
-    - git remote add github https://$GITHUB_USER1:$GITHUB_TOKEN1@github.com/$GITHUB_USER/$testgitlab.git
+    - git remote add github https://$GITHUB_USER1:$GITHUB_TOKEN1@github.com/$GITHUB_USER1/$testgitlab.git
 
     # Push everything (branches + tags) to GitHub
     - git push --mirror github
